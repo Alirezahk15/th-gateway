@@ -1,0 +1,7 @@
+{
+  "name": "th-gateway",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

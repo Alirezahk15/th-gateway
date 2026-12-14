@@ -19,7 +19,7 @@ const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   if (reqUrl.pathname === "/") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: "online", engine: "Render Gateway (WAF-Safe)" }));
+    res.end(JSON.stringify({ status: "online", engine: "Render Gateway (WAF-Safe v2)" }));
     return;
   }
 
@@ -31,14 +31,21 @@ const server = http.createServer(async (req, res) => {
 
     let body = chunks.length ? Buffer.concat(chunks) : undefined;
     const isGzipTunnel = req.headers["x-th-enc"] === "gzip";
-    const contentType = String(
+    let contentType = String(
       isGzipTunnel
         ? req.headers["x-orig-ct"] || "application/json"
         : req.headers["content-type"] || ""
     );
 
-    if (body && isGzipTunnel) {
+    // باز کردن خودکار Gzip حتی در صورت حذف هدر یا فشرده‌سازی دوگانه
+    let wasDecompressed = false;
+    while (body && body.length >= 2 && body[0] === 0x1f && body[1] === 0x8b) {
       body = zlib.gunzipSync(body);
+      wasDecompressed = true;
+    }
+
+    if (wasDecompressed && (!contentType || contentType.includes("octet-stream"))) {
+      contentType = "application/json";
     }
 
     if (body && contentType.includes("application/json")) {
@@ -58,6 +65,7 @@ const server = http.createServer(async (req, res) => {
       if (
         lower === "host" ||
         lower === "content-length" ||
+        lower === "content-encoding" ||
         lower === "connection" ||
         lower === "transfer-encoding" ||
         lower === "x-real-ip" ||

@@ -1,5 +1,6 @@
 import http from "node:http";
 import { Readable } from "node:stream";
+import zlib from "node:zlib";
 
 const PORT = Number(process.env.PORT || 7860);
 const TARGET_HOST = "tokenharbor.ai";
@@ -18,7 +19,7 @@ const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   if (reqUrl.pathname === "/") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: "online", engine: "HF Spaces Gateway" }));
+    res.end(JSON.stringify({ status: "online", engine: "Render Gateway (WAF-Safe)" }));
     return;
   }
 
@@ -29,7 +30,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     let body = chunks.length ? Buffer.concat(chunks) : undefined;
-    const contentType = String(req.headers["content-type"] || "");
+    const isGzipTunnel = req.headers["x-th-enc"] === "gzip";
+    const contentType = String(
+      isGzipTunnel
+        ? req.headers["x-orig-ct"] || "application/json"
+        : req.headers["content-type"] || ""
+    );
+
+    if (body && isGzipTunnel) {
+      body = zlib.gunzipSync(body);
+    }
 
     if (body && contentType.includes("application/json")) {
       try {
@@ -50,18 +60,21 @@ const server = http.createServer(async (req, res) => {
         lower === "content-length" ||
         lower === "connection" ||
         lower === "transfer-encoding" ||
-        lower === "x-forwarded-for" ||
         lower === "x-real-ip" ||
-        lower === "accept-encoding"
+        lower === "accept-encoding" ||
+        lower === "x-th-enc" ||
+        lower === "x-orig-ct" ||
+        lower.startsWith("x-forwarded") ||
+        lower.startsWith("cf-")
       ) {
         continue;
       }
       headers.set(key, Array.isArray(value) ? value.join(", ") : value);
     }
+    if (contentType) headers.set("Content-Type", contentType);
     headers.set("Host", TARGET_HOST);
     headers.set("Accept-Encoding", "identity");
 
-    // تأخیر تصادفی کوتاه برای جلوگیری از IP Burst
     await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 350) + 150));
 
     const targetUrl = `https://${TARGET_HOST}${reqUrl.pathname}${reqUrl.search}`;
@@ -93,7 +106,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     if (!res.headersSent) {
       res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: `HF Gateway Error: ${err.message}`, code: 502 } }));
+      res.end(JSON.stringify({ error: { message: `Render Gateway Error: ${err.message}`, code: 502 } }));
     } else {
       res.end();
     }
